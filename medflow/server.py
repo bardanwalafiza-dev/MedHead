@@ -1,11 +1,10 @@
 """Dependency-free HTTP server with CSRF defenses, security headers, and JSON API."""
-import json
-import os
 import hashlib
-import secrets
+import json
 import mimetypes
 import os
 import re
+import secrets
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional, Tuple
@@ -35,7 +34,6 @@ SECURITY_HEADERS = {
         "base-uri 'self'"
     ),
 }
-
 
 
 def _accounts_file(platform: Platform) -> str:
@@ -83,6 +81,7 @@ def make_handler(platform: Platform):
             body: Any,
             ctype: str = "application/json",
             extra: Optional[Dict[str, str]] = None,
+            head_only: bool = False,
         ) -> None:
             if isinstance(body, (dict, list)):
                 payload = json.dumps(body, separators=(",", ":")).encode("utf-8")
@@ -98,10 +97,11 @@ def make_handler(platform: Platform):
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
-            self.wfile.write(payload)
+            if not head_only:
+                self.wfile.write(payload)
 
         def _check_csrf_and_json(self) -> None:
             origin = (self.headers.get("Origin") or "").rstrip("/")
@@ -150,28 +150,32 @@ def make_handler(platform: Platform):
         def do_OPTIONS(self) -> None:
             self._send(204, b"")
 
+        def do_HEAD(self) -> None:
+            self._guard(lambda: self._get(head_only=True))
+
         def do_GET(self) -> None:
-            self._guard(self._get)
+            self._guard(lambda: self._get(head_only=False))
 
         def do_POST(self) -> None:
             self._guard(self._post)
 
-        def _get(self) -> None:
+        def _get(self, head_only: bool = False) -> None:
             u = urlparse(self.path)
             p, q = u.path, parse_qs(u.query)
             if p == "/api/snapshot":
-                return self._send(200, platform.snapshot())
+                return self._send(200, platform.snapshot(), head_only=head_only)
             if p == "/api/cell":
                 f, m = (q.get("f") or [""])[0], (q.get("m") or [""])[0]
                 if not re.fullmatch(r"[A-Za-z0-9]{1,8}", f) or not re.fullmatch(r"[A-Za-z0-9]{1,8}", m):
                     raise ApiError(400, "f and m are required")
-                return self._send(200, platform.cell_detail(f, m))
+                return self._send(200, platform.cell_detail(f, m), head_only=head_only)
             if p == "/api/export/inventory.csv":
                 return self._send(
                     200,
                     platform.export_inventory(),
                     "text/csv; charset=utf-8",
                     {"Content-Disposition": "attachment; filename=inventory.csv"},
+                    head_only=head_only,
                 )
             if p == "/api/export/consumption.csv":
                 return self._send(
@@ -179,12 +183,13 @@ def make_handler(platform: Platform):
                     platform.export_consumption(),
                     "text/csv; charset=utf-8",
                     {"Content-Disposition": "attachment; filename=consumption.csv"},
+                    head_only=head_only,
                 )
             if p == "/api/health":
-                return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True}, head_only=head_only)
             if p.startswith("/api/"):
                 raise ApiError(404, "Unknown endpoint")
-            return self._static(p)
+            return self._static(p, head_only=head_only)
 
         def _post(self) -> None:
             p = urlparse(self.path).path
@@ -290,7 +295,7 @@ def make_handler(platform: Platform):
                 )
             raise ApiError(404, "Unknown endpoint")
 
-        def _static(self, p: str) -> None:
+        def _static(self, p: str, head_only: bool = False) -> None:
             if p in ("", "/"):
                 p = "/index.html"
             rel = os.path.normpath(p.lstrip("/"))
@@ -301,16 +306,17 @@ def make_handler(platform: Platform):
             with open(full, "rb") as fh:
                 data = fh.read()
             suffix = "; charset=utf-8" if ctype.startswith("text/") or "javascript" in ctype else ""
-            self._send(200, data, ctype + suffix)
+            self._send(200, data, ctype + suffix, head_only=head_only)
 
     return Handler
 
 
 def serve(
-    host: str = "127.0.0.1",
-    port: int = 8000,
+    host: str = "0.0.0.0",
+    port: Optional[int] = None,
     data_path: Optional[str] = None,
 ) -> Tuple[ThreadingHTTPServer, Platform]:
+    resolved_port = int(port if port is not None else os.environ.get("PORT", 8000))
     platform = Platform(path=data_path)
-    httpd = ThreadingHTTPServer((host, port), make_handler(platform))
+    httpd = ThreadingHTTPServer((host, resolved_port), make_handler(platform))
     return httpd, platform
