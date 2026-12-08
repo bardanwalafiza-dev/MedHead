@@ -1,5 +1,6 @@
 """Dependency-free HTTP server with CSRF defenses, security headers, and JSON API."""
 import json
+import os
 import hashlib
 import secrets
 import mimetypes
@@ -14,6 +15,9 @@ from .core import ApiError, Platform
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 MAX_BODY = 5 * 1024 * 1024
+
+
+ALLOWED_ORIGIN = os.environ.get("MEDFLOW_ALLOWED_ORIGIN", "https://medhead-web.vercel.app").rstrip("/")
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -93,19 +97,25 @@ def make_handler(platform: Platform):
                 self.send_header(k, v)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
+            self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
             self.wfile.write(payload)
 
         def _check_csrf_and_json(self) -> None:
-            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
-            if fetch_site and fetch_site not in ("same-origin", "same-site", "none"):
-                raise ApiError(403, "Cross-site request blocked")
-            origin = self.headers.get("Origin")
+            origin = (self.headers.get("Origin") or "").rstrip("/")
             host = self.headers.get("Host")
+            same_origin_ok = True
             if origin and host:
                 parsed = urlparse(origin)
-                if parsed.netloc and parsed.netloc != host:
-                    raise ApiError(403, "Origin mismatch")
+                same_origin_ok = (parsed.netloc == host) or (origin == ALLOWED_ORIGIN)
+            fetch_site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+            if fetch_site and fetch_site not in ("same-origin", "same-site", "none"):
+                if not (fetch_site == "cross-site" and origin == ALLOWED_ORIGIN):
+                    raise ApiError(403, "Cross-site request blocked")
+            if not same_origin_ok:
+                raise ApiError(403, "Origin mismatch")
             ctype = (self.headers.get("Content-Type") or "").lower()
             if "application/json" not in ctype:
                 raise ApiError(415, "Content-Type must be application/json")
@@ -136,6 +146,9 @@ def make_handler(platform: Platform):
             except Exception:
                 traceback.print_exc()
                 self._send(500, {"error": "Internal error. See server log."})
+
+        def do_OPTIONS(self) -> None:
+            self._send(204, b"")
 
         def do_GET(self) -> None:
             self._guard(self._get)

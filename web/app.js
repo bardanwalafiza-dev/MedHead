@@ -10,6 +10,7 @@ const SEV = {critical: 3, warning: 2, watch: 1, ok: 0};
 const COLOR = {critical: 'var(--critical)', warning: 'var(--warning)', watch: 'var(--watch)', ok: 'var(--ok)'};
 const LABEL = {critical: 'Critical', warning: 'Warning', watch: 'Watch', ok: 'Healthy'};
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const API_BASE = ['127.0.0.1', 'localhost'].includes(location.hostname) ? '' : 'http://127.0.0.1:8000';
 
 const S = {snap: null, view: 'pulse', mode: 'now', fac: 'all', riskOnly: false, exFilter: 'loss', by: '', user: null, authTab: 'login', authOrg: 'hospital', focus: null, detail: null, lastTrigger: null};
 try {
@@ -47,7 +48,7 @@ async function api(path, body) {
   busy++; $('#loading').hidden = false;
   try {
     const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({by: S.by}, body))};
-    const r = await fetch(path, opt);
+    const r = await fetch(`${API_BASE}${path}`, opt);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || ('Request failed (' + r.status + ')'));
     return data;
@@ -366,7 +367,7 @@ function vLab() {
     <button class="btn" data-act="shock">Inject from today</button></div>
   <div class="card"><h2>Data</h2>
     <div class="field"><label>Dataset</label><div class="seg"><button data-act="profile" data-v="network" aria-pressed="${m.profile === 'network'}">Regional network</button><button data-act="profile" data-v="brief" aria-pressed="${m.profile === 'brief'}">Brief example (A/B/C)</button></div></div>
-    <div class="actions" style="margin:0 0 14px"><a class="btn" href="/api/export/inventory.csv">${ic('download')}Inventory CSV</a><a class="btn" href="/api/export/consumption.csv">${ic('download')}Consumption CSV</a></div>
+    <div class="actions" style="margin:0 0 14px"><a class="btn" href="${API_BASE}/api/export/inventory.csv">${ic('download')}Inventory CSV</a><a class="btn" href="${API_BASE}/api/export/consumption.csv">${ic('download')}Consumption CSV</a></div>
     <div class="field"><label>Import your own data (same columns as the exports)</label><input type="file" id="imp-inv" accept=".csv"><br><input type="file" id="imp-con" accept=".csv" style="margin-top:6px"></div>
     <button class="btn" data-act="import">Import CSVs</button></div>
   <div class="card"><h2>Decision log</h2>${S.snap.audit.length ? `<div class="log">${S.snap.audit.map(a => `<div class="l"><time>${isoShort(a.day)}</time><span>${esc(a.text)}${a.by && a.by !== 'system' ? ` <span class="muted">· ${esc(a.by)}</span>` : ''}</span></div>`).join('')}</div>` : '<div class="empty">Approvals and rejections are recorded here.</div>'}</div></div>`;
