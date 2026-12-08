@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MedHead · Predictive medical intelligence for uninterrupted care</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d81b60'/%3E%3Cpath d='M4 17h6l3-8 5 15 3-7h7' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a href="#view" class="skip-link">Skip to main content</a>
+<div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+<div id="app">
+  <aside class="rail" id="rail" aria-label="Primary navigation"></aside>
+  <main class="main" id="main-content">
+    <header class="top" id="top"></header>
+    <div id="banner" role="region" aria-live="polite"></div>
+    <section id="view" class="view" tabindex="-1" aria-live="polite"></section>
+  </main>
+  <div id="drawer-wrap" class="drawer-wrap" hidden>
+    <div class="scrim" data-act="close-drawer"></div>
+    <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title"></aside>
+  </div>
+  <div id="toasts" class="toasts" role="status" aria-live="assertive"></div>
+  <div id="loading" class="loading" role="progressbar" aria-label="Loading data" hidden><span></span></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
