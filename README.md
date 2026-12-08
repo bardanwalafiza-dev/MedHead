@@ -1,4 +1,4 @@
-# MedFlow: AI medicine supply intelligence
+# MedHead: AI medicine supply intelligence
 
 Predicts medicine shortages before they happen, finds surplus and expiring stock elsewhere in the
 network, and proposes safe, verified transfers and purchases for an authorised person to approve.
