@@ -11,7 +11,11 @@ const COLOR = {critical: 'var(--critical)', warning: 'var(--warning)', watch: 'v
 const LABEL = {critical: 'Critical', warning: 'Warning', watch: 'Watch', ok: 'Healthy'};
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-const S = {snap: null, view: 'pulse', mode: 'now', fac: 'all', riskOnly: false, exFilter: 'loss', by: '', user: null, authTab: 'login', authOrg: 'hospital', focus: null, detail: null, lastTrigger: null};
+const S = {
+  snap: null, view: 'pulse', mode: 'now', fac: 'all', riskOnly: false,
+  exFilter: 'loss', by: '', user: null, authTab: 'login', authOrg: 'hospital',
+  focus: null, detail: null, lastTrigger: null
+};
 try {
   S.by = localStorage.getItem('mf_by') || '';
   S.theme = localStorage.getItem('mf_theme') || '';
@@ -46,7 +50,11 @@ let busy = 0;
 async function api(path, body) {
   busy++; $('#loading').hidden = false;
   try {
-    const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(Object.assign({by: S.by}, body))};
+    const opt = body === undefined ? {} : {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(Object.assign({by: S.by}, body))
+    };
     const r = await fetch(path, opt);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || ('Request failed (' + r.status + ')'));
@@ -54,12 +62,22 @@ async function api(path, body) {
   } finally { if (--busy === 0) $('#loading').hidden = true; }
 }
 function toast(msg, err) {
-  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
-  $('#toasts').appendChild(t); setTimeout(() => t.remove(), err ? 6000 : 3600);
+  const t = document.createElement('div');
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), err ? 6000 : 3600);
 }
 async function act(fn, okMsg) {
-  try { const r = await fn(); await load(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg); return r; }
-  catch (e) { toast(e.message, true); try { await load(); } catch (_) {} }
+  try {
+    const r = await fn();
+    await load();
+    if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+    return r;
+  } catch (e) {
+    toast(e.message, true);
+    try { await load(); } catch (_) {}
+  }
 }
 async function load() {
   S.snap = await api('/api/snapshot');
@@ -72,12 +90,25 @@ const fac = id => S.snap.facilities.find(f => f.id === id);
 const med = id => S.snap.medicines.find(m => m.id === id);
 function addDays(iso, n) { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d; }
 const dshort = d => d.getUTCDate() + ' ' + MON[d.getUTCMonth()];
-const isoShort = iso => { const d = new Date(iso + 'T00:00:00Z'); return dshort(d); };
+const isoShort = iso => dshort(new Date(iso + 'T00:00:00Z'));
 const dayWord = c => c === null || c === undefined ? '90+ d' : (c === 0 ? 'today' : c + ' d');
 const pill = (s, txt) => `<span class="pill ${s}">${esc(txt || LABEL[s] || s)}</span>`;
 const dot = s => `<i class="dot ${s}"></i>`;
 function cells() { return Object.entries(S.snap.grid).map(([k, g]) => { const [f, m] = k.split('|'); return Object.assign({key: k, f, m}, g); }); }
 function view(c) { return S.mode === 'plan' ? {status: c.final.status, cover: c.final.cover} : {status: c.status, cover: c.cover}; }
+
+function buildSvgLine(values, toX, toY) {
+  return values.map((v, i) => `${i ? 'L' : 'M'}${toX(i).toFixed(1)} ${toY(v).toFixed(1)}`).join('');
+}
+
+function buildSvgBand(upperVals, lowerVals, toX, toY) {
+  const top = upperVals.map((v, i) => `${i ? 'L' : 'M'}${toX(i).toFixed(1)} ${toY(v).toFixed(1)}`).join('');
+  const bottom = [...lowerVals].reverse().map((v, revIdx) => {
+    const idx = lowerVals.length - 1 - revIdx;
+    return `L${toX(idx).toFixed(1)} ${toY(v).toFixed(1)}`;
+  }).join('');
+  return `${top}${bottom}Z`;
+}
 
 /* runway: the signature visual. Bar = days of cover, whisker = 80% range, tick = supplier lead time */
 function runway(c, W = 190) {
@@ -107,9 +138,7 @@ const NAV = [
 function renderRail() {
   const k = S.snap.kpis, pend = {transfers: k.transfers, orders: k.po_lines};
   const u = S.user;
-  const initials = u
-    ? u.full_name.split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase()
-    : '';
+  const initials = u ? u.full_name.split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase() : '';
   const authFooter = u
     ? `<button class="acct-btn signed" data-act="open-auth" title="${esc(u.org_name)} (${esc(u.org_type)})">
          <span class="avatar">${esc(initials || 'MF')}</span>
@@ -138,18 +167,10 @@ const TITLES = {
 function formatISTNow() {
   const now = new Date();
   const dstr = now.toLocaleDateString('en-GB', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata'
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata'
   });
   const tstr = now.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-    timeZone: 'Asia/Kolkata'
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: 'Asia/Kolkata'
   });
   return `${dstr} · ${tstr} IST`;
 }
@@ -158,22 +179,27 @@ function renderTop() {
   $('#top').innerHTML = `<div><h1>${t}</h1><div class="sub">${sub}</div></div>
   <div class="ctrls"><span class="chip" id="ist-clock" title="Indian Standard Time (IST)">${formatISTNow()}</span>
   <span class="chip">${m.profile === 'brief' ? '3 facilities · 3 medicines' : '6 facilities · 14 medicines'}</span>
-  ${false ? `<div class="seg" role="group" aria-label="View mode"><button data-act="mode" data-v="now" aria-pressed="${S.mode === 'now'}">Today</button><button data-act="mode" data-v="plan" aria-pressed="${S.mode === 'plan'}">With plan</button></div>` : ''}
   <button class="btn" data-act="advance" data-n="1" title="Move the simulation forward one day">${ic('play')}Next day</button></div>`;
   const b = $('#banner');
-  b.innerHTML = m.scenario_active ? `<div class="banner"><span><b>Scenario active:</b> demand ×${m.scenario.demand_mult}${m.scenario.facility ? ' at ' + esc(fac(m.scenario.facility).short) : ' everywhere'}, supplier delay +${m.scenario.lead_delay} d. All figures below reflect it.</span><button class="btn sm" data-act="clear-scn">Clear scenario</button></div>` : '';
+  b.innerHTML = m.scenario_active
+    ? `<div class="banner"><span><b>Scenario active:</b> demand ×${m.scenario.demand_mult}${m.scenario.facility ? ' at ' + esc(fac(m.scenario.facility).short) : ' everywhere'}, supplier delay +${m.scenario.lead_delay} d. All figures below reflect it.</span><button class="btn sm" data-act="clear-scn">Clear scenario</button></div>`
+    : '';
 }
 
 function render() {
   renderRail(); renderTop();
   const v = $('#view');
   v.innerHTML = ({pulse: vPulse, runway: vRunway, transfers: vTransfers, orders: vOrders, expiry: vExpiry, lab: vLab})[S.view]();
-  if (S.focus) { const el = document.getElementById(S.focus); if (el) { el.scrollIntoView({behavior: 'smooth', block: 'center'}); el.style.outline = '2px solid var(--accent)'; } S.focus = null; }
+  if (S.focus) {
+    const el = document.getElementById(S.focus);
+    if (el) { el.scrollIntoView({behavior: 'smooth', block: 'center'}); el.style.outline = '2px solid var(--accent)'; }
+    S.focus = null;
+  }
 }
 
 /* ---------------------------------------------------------------- pulse */
 function vPulse() {
-  const k = S.snap.kpis, base = S.snap.baseline;
+  const k = S.snap.kpis;
   const res = k.resilience, mx = Math.max(100, ...res);
   const bars = ['Now', 'After transfers', 'After orders'].map((l, i) => `<div class="st"><b>${res[i].toFixed(0)}</b><i style="height:${Math.max(6, res[i] / mx * 34)}px;background:${i === 2 ? 'var(--ok)' : i === 1 ? 'var(--teal)' : 'var(--muted)'}"></i>${l}</div>`).join('');
   const queue = cells().filter(c => c.status === 'critical' || c.status === 'warning')
@@ -227,8 +253,10 @@ function mapSvg() {
   return `<svg class="map" viewBox="0 0 700 400" role="img" aria-label="Facility network map"><defs><pattern id="g" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" style="stroke:var(--line)" stroke-width=".6"/></pattern></defs><rect width="700" height="400" fill="url(#g)" opacity=".7"/>${arcs}${nodes}</svg>`;
 }
 function feed() {
-  const items = [...S.snap.events.map(e => ({d: e.day, t: e.text, k: e.type})), ...S.snap.audit.map(a => ({d: a.day, t: a.text + (a.by && a.by !== 'system' ? ' (' + a.by + ')' : ''), k: a.type}))]
-    .sort((a, b) => b.d.localeCompare(a.d)).slice(0, 14);
+  const items = [
+    ...S.snap.events.map(e => ({d: e.day, t: e.text, k: e.type})),
+    ...S.snap.audit.map(a => ({d: a.day, t: a.text + (a.by && a.by !== 'system' ? ' (' + a.by + ')' : ''), k: a.type}))
+  ].sort((a, b) => b.d.localeCompare(a.d)).slice(0, 14);
   if (!items.length) return '<div class="empty">Nothing yet. Approve a proposal or press <b>Next day</b> to watch predictions meet reality.</div>';
   return `<div class="feed">${items.map(i => `<div class="ev"><time>${isoShort(i.d)}</time><span>${esc(i.t)}</span></div>`).join('')}</div>`;
 }
@@ -315,7 +343,8 @@ function vOrders() {
       <td>${p.mode === 'expedite' ? pill('critical', 'Expedite') : 'Standard'}<div class="muted" style="font-size:12px">${p.lead} d · ETA ${isoShort(p.eta)}</div>${p.gap_days ? `<div style="font-size:11.5px;color:var(--warning)">${p.gap_days} d uncovered before arrival</div>` : ''}</td>
       <td class="r num">${inr(p.cost)}<div class="muted" style="font-size:11px">@ ${inr(p.unit_cost)}</div></td>
       <td style="max-width:300px;font-size:12.5px">${p.reasons.map(r => `<div>${esc(r)}</div>`).join('')}</td>
-      <td><button class="btn sm primary" data-act="approve-o" data-id="${esc(p.id)}">Approve</button></td></tr>`; }).join('')}</tbody></table></div>
+      <td><button class="btn sm primary" data-act="approve-o" data-id="${esc(p.id)}">Approve</button></td></tr>`;
+    }).join('')}</tbody></table></div>
     <div class="card" style="margin-top:16px"><h2>By medicine</h2><table class="t"><tbody>${P.by_medicine.map(m => `<tr><td><b>${esc(m.name)}</b></td><td>${m.lines} facilit${m.lines === 1 ? 'y' : 'ies'}</td><td class="r num">${num(m.qty)} ${esc(m.unit)}</td><td class="r num">${inr(m.cost)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   return h + pendingBlock();
@@ -331,17 +360,23 @@ function vExpiry() {
   <div class="card"><h2>Expected write-off by week of expiry<span class="aside"><span style="color:var(--plum);opacity:.4">■</span> before · <span style="color:var(--plum)">■</span> after approved transfers (₹)</span></h2><div class="weeks">${weeks}</div></div>
   <div class="filters" style="margin-top:16px">${[['loss', 'Predicted loss'], ['all', 'All near-expiry batches'], ['critical', '≤ 14 days'], ['warning', '≤ 30 days'], ['watch', '≤ 60 days']].map(([v, l]) => `<button class="fchip" data-act="exf" data-v="${v}" aria-pressed="${S.exFilter === v}">${l}</button>`).join('')}</div>
   <div class="card"><table class="t"><thead><tr><th>Batch</th><th>Expires</th><th>Units: used · rescued · lost</th><th class="r">Value at risk</th><th>Recommended action</th></tr></thead><tbody>
-  ${rows.length ? rows.slice(0, 80).map(r => { const used = Math.max(0, r.qty - r.wasted), resc = Math.min(r.rescued, r.wasted), lost = Math.max(0, r.wasted_after);
+  ${rows.length ? rows.slice(0, 80).map(r => {
+    const used = Math.max(0, r.qty - r.wasted), resc = Math.min(r.rescued, r.wasted);
     return `<tr class="click" tabindex="0" role="button" data-act="cell" data-f="${r.f}" data-m="${r.m}"><td><b>${esc(r.name)}</b><br><span class="muted">${esc(r.facility)} · ${esc(r.batch)}</span></td>
     <td>${isoShort(r.expiry)}<div>${pill(r.tier === 'ok' ? 'ok' : r.tier, r.days_left + ' d')}</div></td>
     <td style="min-width:200px"><div class="exbar"><i style="width:${r.qty ? used / r.qty * 100 : 0}%;background:var(--ok)"></i><i style="width:${r.qty ? resc / r.qty * 100 : 0}%;background:var(--teal)"></i><i style="width:${r.qty ? Math.max(0, r.wasted - resc) / r.qty * 100 : 0}%;background:var(--plum)"></i></div><div class="muted num" style="font-size:11.5px;margin-top:3px">${num(used)} · ${num(resc)} · ${num(Math.max(0, r.wasted - resc))} of ${num(r.qty)} ${esc(r.unit)}</div></td>
-    <td class="r num">${r.value ? inr(r.value) : '–'}</td><td style="font-size:12.5px;max-width:280px">${esc(r.action)}</td></tr>`; }).join('') : '<tr><td colspan="5"><div class="empty">Nothing matches this filter.</div></td></tr>'}</tbody></table></div>`;
+    <td class="r num">${r.value ? inr(r.value) : '–'}</td><td style="font-size:12.5px;max-width:280px">${esc(r.action)}</td></tr>`;
+  }).join('') : '<tr><td colspan="5"><div class="empty">Nothing matches this filter.</div></td></tr>'}</tbody></table></div>`;
 }
 
 /* ---------------------------------------------------------------- lab */
 function vLab() {
   const m = S.snap.meta, sc = m.scenario, b = S.snap.baseline, k = S.snap.kpis, me = S.snap.metrics;
-  const row = (l, a, c, fmt = x => x, better = 'low') => { const d = c - a; const good = better === 'low' ? d < 0 : d > 0; return `<span>${l}</span><span class="num">${fmt(a)}</span><span class="num" style="color:${d === 0 ? 'inherit' : good ? 'var(--ok)' : 'var(--critical)'}">${fmt(c)}</span>`; };
+  const row = (l, a, c, fmt = x => x, better = 'low') => {
+    const d = c - a;
+    const good = better === 'low' ? d < 0 : d > 0;
+    return `<span>${l}</span><span class="num">${fmt(a)}</span><span class="num" style="color:${d === 0 ? 'inherit' : good ? 'var(--ok)' : 'var(--critical)'}">${fmt(c)}</span>`;
+  };
   return `<div class="lab">
   <div class="card"><h2>What-if scenario<span class="aside">changes the forecast, not history</span></h2>
     <div class="field"><label>Demand multiplier<b id="v-dm">×${sc.demand_mult}</b></label><input type="range" id="dm" min="0.5" max="3" step="0.1" value="${sc.demand_mult}" oninput="document.getElementById('v-dm').textContent='×'+(+this.value).toFixed(1)"></div>
@@ -375,7 +410,8 @@ function vLab() {
 /* ---------------------------------------------------------------- drawer */
 async function openCell(f, m, quiet) {
   let d;
-  try { d = await api(`/api/cell?f=${encodeURIComponent(f)}&m=${encodeURIComponent(m)}`); } catch (e) { toast(e.message, true); S.detail = null; return; }
+  try { d = await api(`/api/cell?f=${encodeURIComponent(f)}&m=${encodeURIComponent(m)}`); }
+  catch (e) { toast(e.message, true); S.detail = null; return; }
   if (!quiet) S.lastTrigger = document.activeElement;
   S.detail = {f, m};
   const a = d.analysis, ex = d.explain, md = d.medicine, fc = d.facility;
@@ -507,17 +543,21 @@ function stockChart(d) {
   const all = [...d.paths.pess, ...d.paths.opt, ...d.paths.exp, ...d.paths_after.exp];
   const ymax = Math.max(5, ...all) * 1.08;
   const x = i => p.l + i / T * (W - p.l - p.r), y = v => H - p.b - v / ymax * (H - p.t - p.b);
-  const line = arr => arr.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
-  const band = d.paths.opt.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('') + d.paths.pess.map((v, i) => i).reverse().map(i => 'L' + x(i).toFixed(1) + ' ' + y(d.paths.pess[i]).toFixed(1)).join('') + 'Z';
+  const band = buildSvgBand(d.paths.opt, d.paths.pess, x, y);
   const col = COLOR[d.analysis.status];
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Projected stock levels">`;
-  for (let i = 0; i <= 4; i++) { const v = ymax * i / 4; s += `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${p.l - 6}" y="${y(v) + 3}" text-anchor="end">${num(v)}</text>`; }
+  for (let i = 0; i <= 4; i++) {
+    const v = ymax * i / 4;
+    s += `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${p.l - 6}" y="${y(v) + 3}" text-anchor="end">${num(v)}</text>`;
+  }
   for (let i = 0; i <= T; i += 7) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${i === 0 ? 'today' : dshort(addDays(d.today, i))}</text>`;
   s += `<path d="${band}" style="fill:${col};opacity:.16"/>`;
-  s += `<path d="${line(d.paths.exp)}" style="fill:none;stroke:${col};stroke-width:2.4"/>`;
-  s += `<path d="${line(d.paths_after.exp)}" style="fill:none;stroke:var(--ok);stroke-width:2;stroke-dasharray:5 4"/>`;
+  s += `<path d="${buildSvgLine(d.paths.exp, x, y)}" style="fill:none;stroke:${col};stroke-width:2.4"/>`;
+  s += `<path d="${buildSvgLine(d.paths_after.exp, x, y)}" style="fill:none;stroke:var(--ok);stroke-width:2;stroke-dasharray:5 4"/>`;
   if (d.L <= T) s += `<line x1="${x(d.L)}" x2="${x(d.L)}" y1="${p.t}" y2="${H - p.b}" style="stroke:var(--ink);stroke-dasharray:2 4"/><text class="lbl" x="${x(d.L) + 4}" y="${p.t + 8}">new order lands (${d.L} d)</text>`;
-  d.arrivals.filter(r => r.day <= T).forEach(r => { s += `<path d="M${x(r.day)} ${H - p.b}v-10" style="stroke:var(--teal);stroke-width:3"/><circle cx="${x(r.day)}" cy="${H - p.b - 12}" r="3.4" style="fill:var(--teal)"/>`; });
+  d.arrivals.filter(r => r.day <= T).forEach(r => {
+    s += `<path d="M${x(r.day)} ${H - p.b}v-10" style="stroke:var(--teal);stroke-width:3"/><circle cx="${x(r.day)}" cy="${H - p.b - 12}" r="3.4" style="fill:var(--teal)"/>`;
+  });
   return s + '</svg>';
 }
 function demandChart(d) {
@@ -526,12 +566,17 @@ function demandChart(d) {
   const x = i => p.l + (i + .5) / n * (W - p.l - p.r), y = v => H - p.b - v / ymax * (H - p.t - p.b);
   const bw = (W - p.l - p.r) / n * 0.7;
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Demand history and forecast">`;
-  for (let i = 0; i <= 2; i++) { const v = ymax * i / 2; s += `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${p.l - 6}" y="${y(v) + 3}" text-anchor="end">${v < 10 ? v.toFixed(1) : num(v)}</text>`; }
-  d.history.forEach((v, i) => s += `<rect x="${x(i) - bw / 2}" y="${y(v)}" width="${bw}" height="${Math.max(0.5, H - p.b - y(v))}" rx="1.5" style="fill:var(--muted);opacity:.55"/>`);
-  const up = d.forecast.band.map((b, i) => (i ? 'L' : 'M') + x(nh + i) + ' ' + y(b[1])).join('');
-  const dn = d.forecast.band.map((b, i) => i).reverse().map(i => 'L' + x(nh + i) + ' ' + y(d.forecast.band[i][0])).join('');
-  s += `<path d="${up}${dn}Z" style="fill:var(--accent);opacity:.16"/>`;
-  s += `<path d="${d.forecast.mean.map((v, i) => (i ? 'L' : 'M') + x(nh + i) + ' ' + y(v)).join('')}" style="fill:none;stroke:var(--accent);stroke-width:2"/>`;
+  for (let i = 0; i <= 2; i++) {
+    const v = ymax * i / 2;
+    s += `<line x1="${p.l}" x2="${W - p.r}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${p.l - 6}" y="${y(v) + 3}" text-anchor="end">${v < 10 ? v.toFixed(1) : num(v)}</text>`;
+  }
+  d.history.forEach((v, i) => {
+    s += `<rect x="${x(i) - bw / 2}" y="${y(v)}" width="${bw}" height="${Math.max(0.5, H - p.b - y(v))}" rx="1.5" style="fill:var(--muted);opacity:.55"/>`;
+  });
+  const futX = idx => x(nh + idx);
+  const band = buildSvgBand(d.forecast.band.map(b => b[1]), d.forecast.band.map(b => b[0]), futX, y);
+  s += `<path d="${band}" style="fill:var(--accent);opacity:.16"/>`;
+  s += `<path d="${buildSvgLine(d.forecast.mean, futX, y)}" style="fill:none;stroke:var(--accent);stroke-width:2"/>`;
   s += `<line x1="${x(nh - 1) + bw}" x2="${x(nh - 1) + bw}" y1="${p.t}" y2="${H - p.b}" style="stroke:var(--ink);stroke-dasharray:2 3"/><text x="${x(nh - 1) + bw + 4}" y="${p.t + 8}" class="lbl">today</text>`;
   return s + '</svg>';
 }
@@ -546,12 +591,23 @@ document.addEventListener('click', async ev => {
     case 'fac': S.fac = D.v; render(); break;
     case 'risk-only': S.riskOnly = !S.riskOnly; render(); break;
     case 'exf': S.exFilter = D.v; render(); break;
-    case 'theme': { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('mf_theme', t); } catch (e) {} break; }
+    case 'theme': {
+      const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      try { localStorage.setItem('mf_theme', t); } catch (e) {}
+      break;
+    }
     case 'cell': openCell(D.f, D.m); break;
     case 'close-drawer': closeDrawer(); break;
     case 'goto-runway': S.view = 'runway'; S.fac = D.f; location.hash = 'runway'; render(); break;
     case 'goto-transfer': S.view = 'transfers'; S.focus = D.id; location.hash = 'transfers'; render(); break;
-    case 'goto-action': closeDrawer(); if (D.kind === 'procure') S.view = 'orders'; else S.view = 'transfers'; S.focus = D.id; location.hash = S.view; render(); break;
+    case 'goto-action':
+      closeDrawer();
+      S.view = D.kind === 'procure' ? 'orders' : 'transfers';
+      S.focus = D.id;
+      location.hash = S.view;
+      render();
+      break;
     case 'approve-t': act(() => api('/api/transfers/' + D.id + '/approve', {}), 'Transfer approved and dispatched'); break;
     case 'reject-t': act(() => api('/api/transfers/' + D.id + '/reject', {}), 'Rejected. Re-planned with other donors'); break;
     case 'approve-o': act(() => api('/api/orders/' + D.id + '/approve', {}), 'Order approved'); break;
@@ -562,10 +618,17 @@ document.addEventListener('click', async ev => {
     case 'shock': act(() => api('/api/shock', {facility: $('#shf').value, medicine: $('#shm').value, multiplier: +$('#sm').value}), r => 'Demand shock injected on ' + r.cells + ' items. Advance time to see it hit.'); break;
     case 'profile': if (confirm('Switch dataset? This restarts the simulation.')) act(() => api('/api/reset', {profile: D.v, seed: 7}), 'Dataset loaded'); break;
     case 'import': {
-      const rd = f => new Promise(res => { const x = $(f).files[0]; if (!x) return res(''); const r = new FileReader(); r.onload = () => res(r.result); r.readAsText(x); });
+      const rd = f => new Promise(res => {
+        const x = $(f).files[0];
+        if (!x) return res('');
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.readAsText(x);
+      });
       const [i, c] = [await rd('#imp-inv'), await rd('#imp-con')];
       if (!i && !c) { toast('Choose at least one CSV file first', true); break; }
-      act(() => api('/api/import', {inventory_csv: i, consumption_csv: c}), r => `Imported ${r.inventory_series} inventory and ${r.consumption_series} consumption series`); break;
+      act(() => api('/api/import', {inventory_csv: i, consumption_csv: c}), r => `Imported ${r.inventory_series} inventory and ${r.consumption_series} consumption series`);
+      break;
     }
     case 'open-auth': S.lastTrigger = document.activeElement; openAuthDrawer(); break;
     case 'auth-tab': S.authTab = D.v; openAuthDrawer(); break;

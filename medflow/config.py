@@ -3,6 +3,7 @@
 Everything the planner assumes lives here so a pharmacy lead can inspect or
 adjust policy parameters without touching algorithmic code.
 """
+
 from typing import Dict
 
 # Target service level (z-score of the normal distribution) by medicine criticality.

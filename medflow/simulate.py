@@ -1,7 +1,8 @@
 """Stock simulation (FEFO) and per-cell analysis using binary-indexed expiry queues."""
+
 import bisect
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .config import HORIZON, REVIEW_DAYS, RISK_CRITICAL, RISK_WARNING, RISK_WATCH
 
@@ -10,6 +11,7 @@ ArrivalTuple = Tuple[int, float, int, str]
 
 
 def phi_cdf(z: float) -> float:
+    """Standard normal cumulative distribution function."""
     return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
 
@@ -24,14 +26,64 @@ def path_demand(
     run = 0.0
     limit = min(T, len(cum) - 1, len(csd) - 1)
     for t in range(1, limit + 1):
-        v = cum[t] + z * csd[t]
-        if v < 0.0:
-            v = 0.0
-        if v < run:
-            v = run
-        run = v
-        out.append(v)
+        val = max(0.0, cum[t] + z * csd[t], run)
+        run = val
+        out.append(val)
     return out
+
+
+def _insert_sorted_batch(
+    batches: List[List[Any]],
+    exp_keys: List[int],
+    qty: float,
+    exp: int,
+    batch_id: str,
+) -> None:
+    idx = bisect.bisect_right(exp_keys, exp)
+    exp_keys.insert(idx, exp)
+    batches.insert(idx, [qty, exp, batch_id])
+
+
+def _expire_old_batches(
+    batches: List[List[Any]],
+    exp_keys: List[int],
+    day_offset: int,
+    wasted: Dict[str, float],
+) -> Tuple[float, float]:
+    if not batches or batches[0][1] >= day_offset:
+        return 0.0, 0.0
+    cut = bisect.bisect_left(exp_keys, day_offset)
+    expired_units = 0.0
+    for batch in batches[:cut]:
+        batch_id, qty = batch[2], batch[0]
+        wasted[batch_id] = wasted.get(batch_id, 0.0) + qty
+        expired_units += qty
+    del batches[:cut]
+    del exp_keys[:cut]
+    return expired_units, expired_units
+
+
+def _consume_fefo(
+    batches: List[List[Any]],
+    exp_keys: List[int],
+    demand: float,
+) -> Tuple[float, float]:
+    need = demand
+    consumed = 0.0
+    depleted = 0
+    for batch in batches:
+        if need <= 1e-9:
+            break
+        take = min(batch[0], need)
+        batch[0] -= take
+        need -= take
+        consumed += take
+        if batch[0] <= 1e-9:
+            depleted += 1
+    if depleted:
+        del batches[:depleted]
+        del exp_keys[:depleted]
+    return consumed, max(0.0, need)
 
 
 def simulate(
@@ -41,10 +93,13 @@ def simulate(
     T: int,
 ) -> Dict[str, Any]:
     """Simulate FEFO inventory over T days."""
-    bl: List[List[Any]] = sorted(([float(q), int(e), str(i)] for q, e, i in batches if q > 0), key=lambda b: b[1])
+    bl: List[List[Any]] = sorted(
+        ([float(q), int(e), str(i)] for q, e, i in batches if q > 0),
+        key=lambda b: b[1],
+    )
     exp_keys: List[int] = [b[1] for b in bl]
     arr = sorted(arrivals, key=lambda a: a[0])
-    ai = 0
+    arr_idx = 0
     stockout: Optional[int] = None
     wasted: Dict[str, float] = {}
     wasted_total = 0.0
@@ -55,43 +110,25 @@ def simulate(
 
     for t in range(1, limit + 1):
         off = t - 1
-        while ai < len(arr) and arr[ai][0] <= off:
-            _, q, e, i = arr[ai]
-            ai += 1
+        while arr_idx < len(arr) and arr[arr_idx][0] <= off:
+            _, q, e, i = arr[arr_idx]
+            arr_idx += 1
             if q > 0:
-                idx = bisect.bisect_right(exp_keys, int(e))
-                exp_keys.insert(idx, int(e))
-                bl.insert(idx, [float(q), int(e), str(i)])
-                total_stock += float(q)
+                qf = float(q)
+                _insert_sorted_batch(bl, exp_keys, qf, int(e), str(i))
+                total_stock += qf
 
-        if bl and bl[0][1] < off:
-            cut = bisect.bisect_left(exp_keys, off)
-            for b in bl[:cut]:
-                wasted[b[2]] = wasted.get(b[2], 0.0) + b[0]
-                wasted_total += b[0]
-                total_stock -= b[0]
-            del bl[:cut]
-            del exp_keys[:cut]
+        expired_qty, expired_waste = _expire_old_batches(bl, exp_keys, off, wasted)
+        total_stock -= expired_qty
+        wasted_total += expired_waste
 
-        need = cumd[t] - cumd[t - 1]
-        depleted = 0
-        for b in bl:
-            if need <= 1e-9:
-                break
-            take = b[0] if b[0] < need else need
-            b[0] -= take
-            need -= take
-            total_stock -= take
-            if b[0] <= 1e-9:
-                depleted += 1
-        if depleted:
-            del bl[:depleted]
-            del exp_keys[:depleted]
-
-        if need > 1e-6:
-            unmet += need
+        consumed, shortfall = _consume_fefo(bl, exp_keys, cumd[t] - cumd[t - 1])
+        total_stock -= consumed
+        if shortfall > 1e-6:
+            unmet += shortfall
             if stockout is None:
                 stockout = off
+
         series.append(max(0.0, total_stock))
 
     return {
@@ -110,21 +147,22 @@ def prob_within(
     csd: Sequence[float],
     T: int,
 ) -> float:
-    """P(first unmet demand happens before day T)."""
-    T = max(1, min(int(T), len(cum) - 1))
+    """Probability that the first unmet demand occurs before day T."""
+    horizon = max(1, min(int(T), len(cum) - 1))
 
-    def hit(z: float) -> bool:
-        r = simulate(batches, arrivals, path_demand(cum, csd, z, T), T)
-        return r["stockout"] is not None
+    def hits_stockout(z: float) -> bool:
+        sim_res = simulate(batches, arrivals, path_demand(cum, csd, z, horizon), horizon)
+        return sim_res["stockout"] is not None
 
     lo, hi = -3.5, 4.0
-    if hit(lo):
+    if hits_stockout(lo):
         return 0.999
-    if not hit(hi):
+    if not hits_stockout(hi):
         return 0.001
+
     for _ in range(9):
         mid = (lo + hi) / 2.0
-        if hit(mid):
+        if hits_stockout(mid):
             hi = mid
         else:
             lo = mid
@@ -132,6 +170,7 @@ def prob_within(
 
 
 def status_of(risk: float) -> str:
+    """Map numeric risk score (0..100) to a severity label."""
     if risk >= RISK_CRITICAL:
         return "critical"
     if risk >= RISK_WARNING:
@@ -148,29 +187,33 @@ def analyze_cell(
     L: int,
     z: float,
 ) -> Dict[str, Any]:
-    """Full risk picture of one medicine at one facility."""
-    H = HORIZON
+    """Full risk and stockout picture of one medicine at one facility."""
+    horizon = HORIZON
     cum, csd = fc["cum"], fc["csd"]
-    L = max(1, min(int(L), H - REVIEW_DAYS))
-    LR = min(H, L + REVIEW_DAYS)
+    lead = max(1, min(int(L), horizon - REVIEW_DAYS))
+    lead_review = min(horizon, lead + REVIEW_DAYS)
 
-    def run(zz: float) -> Dict[str, Any]:
-        return simulate(batches, arrivals, path_demand(cum, csd, zz, H), H)
+    run_path: Callable[[float], Dict[str, Any]] = lambda zz: simulate(
+        batches, arrivals, path_demand(cum, csd, zz, horizon), horizon
+    )
 
-    p50 = run(0.0)
-    early = run(1.28)
-    late = run(-1.28)
+    p50 = run_path(0.0)
+    early = run_path(1.28)
+    late = run_path(-1.28)
+
     p7 = prob_within(batches, arrivals, cum, csd, 7)
-    pL = p7 if L == 7 else prob_within(batches, arrivals, cum, csd, L)
-    pW = prob_within(batches, arrivals, cum, csd, min(H, L + 7))
+    pL = p7 if lead == 7 else prob_within(batches, arrivals, cum, csd, lead)
+    pW = prob_within(batches, arrivals, cum, csd, min(horizon, lead + 7))
     risk = 100.0 * max(p7, 0.9 * pL, 0.45 * pW)
+
     on_hand = sum(q for q, _, _ in batches)
     incoming = sum(q for _, q, _, _ in arrivals)
-    inc_lr = sum(q for a, q, _, _ in arrivals if a <= LR)
-    rop = cum[L] + z * csd[L]
-    S = cum[LR] + z * csd[LR]
+    inc_lr = sum(q for a, q, _, _ in arrivals if a <= lead_review)
+    rop = cum[lead] + z * csd[lead]
+    target_s = cum[lead_review] + z * csd[lead_review]
     wasted = p50["wasted_total"]
-    beyond = min(max(0.0, on_hand - wasted), max(0.0, on_hand + inc_lr - wasted - S))
+    beyond = min(max(0.0, on_hand - wasted), max(0.0, on_hand + inc_lr - wasted - target_s))
+
     return {
         "on_hand": on_hand,
         "incoming": incoming,
@@ -187,9 +230,9 @@ def analyze_cell(
         "wasted_hi": late["wasted_total"],
         "unmet": p50["unmet"],
         "rop": rop,
-        "S": S,
-        "L": L,
-        "LR": LR,
+        "S": target_s,
+        "L": lead,
+        "LR": lead_review,
         "rate": fc["rate"],
         "beyond": beyond,
         "donatable": wasted + beyond,
